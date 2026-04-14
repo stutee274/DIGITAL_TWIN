@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Digital Twin — Air Quality Monitor</title>
+  <meta name="description" content="Real-time air quality digital twin dashboard with 3D visualization, ESP32 sensor data, and LSTM predictions." />
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+
+  <!-- Three.js ES Modules -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <!-- Error display for debugging -->
+  <script>
+    window.addEventListener('error', function(e) {
+      const el = document.getElementById('model-status');
+      if(el) el.textContent = 'ERR: ' + e.message;
+    });
+    window.addEventListener('unhandledrejection', function(e) {
+      const el = document.getElementById('model-status');
+      if(el) el.textContent = 'PROMISE ERR: ' + (e.reason && e.reason.message ? e.reason.message : e.reason);
+    });
+  </script>
+
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!--  TOP BAR                                                       -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <header id="topbar">
+    <div class="topbar-left">
+      <span class="logo-icon">🌬️</span>
+      <h1>Digital Twin <span class="accent">Air Quality</span></h1>
+    </div>
+    <div class="topbar-right">
+      <span id="mqtt-badge" class="badge badge-offline">MQTT Offline</span>
+      <span id="clock"></span>
+    </div>
+  </header>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!--  MAIN LAYOUT  (Left Panel  |  3D View)                        -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <main id="app">
+
+    <!-- ─── LEFT PANEL ─────────────────────────────────────────── -->
+    <aside id="panel">
+
+      <!-- AQI Gauge -->
+      <section class="card card-aqi" id="card-aqi">
+        <div class="card-header">
+          <h2>Air Quality Index</h2>
+          <span id="aqi-category-badge" class="badge badge-good">Good</span>
+        </div>
+        <div class="aqi-gauge-wrap">
+          <canvas id="aqi-gauge" width="200" height="120"></canvas>
+          <div class="aqi-value" id="aqi-value">--</div>
+          <div class="aqi-label" id="aqi-label">Waiting for data...</div>
+        </div>
+        <div class="aqi-dominant" id="aqi-dominant"></div>
+      </section>
+
+      <!-- Sensor Readings -->
+      <section class="card" id="card-sensors">
+        <div class="card-header"><h2>Sensor Readings</h2><span class="live-dot"></span></div>
+        <div class="sensor-grid" id="sensor-grid">
+          <div class="sensor-item" id="s-pm25">
+            <span class="sensor-icon" style="--c:#ff6b6b">◉</span>
+            <span class="sensor-name">PM2.5</span>
+            <span class="sensor-val" id="v-pm25">--</span>
+            <span class="sensor-unit">μg/m³</span>
+          </div>
+          <div class="sensor-item" id="s-pm10">
+            <span class="sensor-icon" style="--c:#ee5a24">◉</span>
+            <span class="sensor-name">PM10</span>
+            <span class="sensor-val" id="v-pm10">--</span>
+            <span class="sensor-unit">μg/m³</span>
+          </div>
+          <div class="sensor-item" id="s-co">
+            <span class="sensor-icon" style="--c:#ffa502">◉</span>
+            <span class="sensor-name">CO</span>
+            <span class="sensor-val" id="v-co">--</span>
+            <span class="sensor-unit">μg/m³</span>
+          </div>
+          <div class="sensor-item" id="s-no2">
+            <span class="sensor-icon" style="--c:#a29bfe">◉</span>
+            <span class="sensor-name">NO₂</span>
+            <span class="sensor-val" id="v-no2">--</span>
+            <span class="sensor-unit">μg/m³</span>
+          </div>
+          <div class="sensor-item" id="s-so2">
+            <span class="sensor-icon" style="--c:#fd79a8">◉</span>
+            <span class="sensor-name">SO₂</span>
+            <span class="sensor-val" id="v-so2">--</span>
+            <span class="sensor-unit">μg/m³</span>
+          </div>
+          <div class="sensor-item" id="s-o3">
+            <span class="sensor-icon" style="--c:#00cec9">◉</span>
+            <span class="sensor-name">O₃</span>
+            <span class="sensor-val" id="v-o3">--</span>
+            <span class="sensor-unit">μg/m³</span>
+          </div>
+          <div class="sensor-item" id="s-temp">
+            <span class="sensor-icon" style="--c:#fdcb6e">◉</span>
+            <span class="sensor-name">Temp</span>
+            <span class="sensor-val" id="v-temp">--</span>
+            <span class="sensor-unit">°C</span>
+          </div>
+          <div class="sensor-item" id="s-hum">
+            <span class="sensor-icon" style="--c:#74b9ff">◉</span>
+            <span class="sensor-name">Humidity</span>
+            <span class="sensor-val" id="v-hum">--</span>
+            <span class="sensor-unit">%</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Predictions -->
+      <section class="card" id="card-predictions">
+        <div class="card-header"><h2>Predictions (6h)</h2></div>
+        <div class="pred-summary" id="pred-summary">
+          <div class="pred-item">
+            <span class="pred-label">Fusion AQI</span>
+            <span class="pred-val" id="p-fusion">--</span>
+          </div>
+          <div class="pred-item">
+            <span class="pred-label">Category</span>
+            <span class="pred-val" id="p-category">--</span>
+          </div>
+          <div class="pred-item">
+            <span class="pred-label">Confidence</span>
+            <span class="pred-val" id="p-confidence">--%</span>
+          </div>
+        </div>
+        <div class="pred-models" id="pred-models">
+          <div class="model-bar">
+            <span>LSTM (70%)</span>
+            <div class="bar"><div class="bar-fill" id="bar-lstm"></div></div>
+            <span class="bar-val" id="bv-lstm">--</span>
+          </div>
+          <div class="model-bar">
+            <span>ARIMA (15%)</span>
+            <div class="bar"><div class="bar-fill bar-arima" id="bar-arima"></div></div>
+            <span class="bar-val" id="bv-arima">--</span>
+          </div>
+          <div class="model-bar">
+            <span>ExpSmooth (10%)</span>
+            <div class="bar"><div class="bar-fill bar-exp" id="bar-exp"></div></div>
+            <span class="bar-val" id="bv-exp">--</span>
+          </div>
+          <div class="model-bar">
+            <span>MovAvg (5%)</span>
+            <div class="bar"><div class="bar-fill bar-ma" id="bar-ma"></div></div>
+            <span class="bar-val" id="bv-ma">--</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Hourly Chart -->
+      <section class="card" id="card-chart">
+        <div class="card-header"><h2>Hourly Forecast</h2></div>
+        <canvas id="hourly-chart" height="160"></canvas>
+      </section>
+
+      <!-- Cache Progress -->
+      <section class="card card-small" id="card-cache">
+        <div class="cache-info">
+          <span>Cache: <b id="cache-count">0</b>/<b id="cache-max">30</b></span>
+          <span id="cache-pct">0%</span>
+        </div>
+        <div class="cache-bar"><div class="cache-fill" id="cache-fill"></div></div>
+      </section>
+
+    </aside>
+
+    <!-- ─── 3D VIEW ────────────────────────────────────────────── -->
+    <section id="viewport">
+      <canvas id="three-canvas"></canvas>
+      <div id="viewport-overlay">
+        <span id="fps-counter">-- FPS</span>
+        <span id="model-status">Loading 3D model...</span>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <!--  SCRIPTS                                                       -->
+  <!-- ═══════════════════════════════════════════════════════════════ -->
+  <script type="module" src="js/scene.js"></script>
+  <script src="js/app.js" defer></script>
+
+</body>
+</html>

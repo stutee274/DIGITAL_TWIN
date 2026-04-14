@@ -1,0 +1,3 @@
+# Parent Email Addresses (one per line)
+parent1@gmail.com
+parent2@gmail.com
